@@ -1,0 +1,144 @@
+const { app, BrowserWindow, ipcMain, utilityProcess, Menu, shell, dialog } = require('electron');
+const { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, statSync, renameSync } = require('node:fs');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+const readline = require('node:readline');
+app.setName('FigurinhaZap');
+const single = app.requestSingleInstanceLock();
+if (!single) app.quit();
+let win, child, stopping;
+let state = { status: 'stopped', detail: 'Pronto para começar', qr: null, created: 0, logs: [], settings: { audioMode: 'native', allowGroups: false } };
+const userDir = () => process.env.FIGURINHA_DATA_DIR || app.getPath('userData');
+const settingsFile = () => path.join(userDir(), 'settings.json');
+const logFile = () => path.join(userDir(), 'bot.log');
+function publish(patch = {}) {
+  state = { ...state, ...patch, running: Boolean(child) };
+  if (win && !win.isDestroyed()) win.webContents.send('bot:update', state);
+}
+function log(text, level = 'info') {
+  const row = { time: new Date().toISOString(), text: String(text).slice(0, 1500), level };
+  if (existsSync(logFile()) && statSync(logFile()).size > 5 * 1024 * 1024) renameSync(logFile(), `${logFile()}.1`);
+  appendFileSync(logFile(), `${row.time} [${level}] ${row.text}\n`, { mode: 0o600 });
+  publish({ logs: [...state.logs, row].slice(-80) });
+}
+function validateSettings(value) {
+  if (!value || !['native', 'separate', 'off'].includes(value.audioMode) || typeof value.allowGroups !== 'boolean') throw new Error('Configuração inválida');
+  return { audioMode: value.audioMode, allowGroups: value.allowGroups };
+}
+async function start(value = state.settings) {
+  if (child) return state;
+  const settings = validateSettings(value);
+  writeFileSync(settingsFile(), JSON.stringify(settings, null, 2), { mode: 0o600 });
+  publish({ settings, status: 'starting', detail: 'Iniciando o bot…', qr: null });
+  const appPath = app.getAppPath();
+  const binaries = app.isPackaged ? path.join(process.resourcesPath, 'bin') : null;
+  const authDir = process.env.FIGURINHA_AUTH_DIR || path.join(userDir(), 'session');
+  const env = {
+    ...process.env, BOT_DESKTOP: '1', AUTH_DIR: authDir, AUDIO_MODE: settings.audioMode,
+    ALLOW_GROUPS: String(settings.allowGroups), LOG_LEVEL: 'warn',
+    ...(binaries ? { FFMPEG_PATH: path.join(binaries, 'ffmpeg'), FFPROBE_PATH: path.join(binaries, 'ffprobe') } : {}),
+  };
+  try {
+    child = utilityProcess.fork(path.join(appPath, 'desktop/worker.cjs'), [], {
+      cwd: userDir(), env, stdio: 'pipe', serviceName: 'FigurinhaZap Bot',
+    });
+    const active = child;
+    active.on('message', event => {
+      if (active !== child) return;
+      if (event.type === 'status') {
+        publish({ status: event.status, detail: event.detail, qr: event.status === 'qr' ? state.qr : null });
+        log(event.detail, event.status === 'error' ? 'error' : 'info');
+      }
+      if (event.type === 'qr') publish({ qr: event.image, status: 'qr', detail: 'Escaneie para conectar seu WhatsApp' });
+      if (event.type === 'created') { publish({ created: state.created + 1 }); log(`Figurinha criada em ${(event.milliseconds / 1000).toFixed(1)}s`); }
+    });
+    for (const stream of [active.stdout, active.stderr]) {
+      if (!stream) continue;
+      readline.createInterface({ input: stream }).on('line', line => {
+        if (!line.trim()) return;
+        try {
+          const data = JSON.parse(line);
+          log(data.err?.message ? `${data.msg}: ${data.err.message}` : data.msg || 'Evento do bot', data.level >= 50 ? 'error' : 'info');
+        } catch { log(line); }
+      });
+    }
+    active.on('exit', code => {
+      if (active !== child) return;
+      child = null;
+      publish({ status: stopping ? 'stopped' : 'error', qr: null, detail: stopping ? 'Bot parado' : `O bot foi encerrado (código ${code}). Confira o registro e tente iniciar novamente.` });
+      if (stopping) { const resolve = stopping; stopping = null; resolve(); }
+    });
+    log('Bot iniciado');
+  } catch (error) {
+    child = null; publish({ status: 'error', detail: error.message, qr: null }); log(error.message, 'error');
+  }
+  publish(); return state;
+}
+async function stop() {
+  if (!child) return state;
+  if (stopping) return new Promise(resolve => {
+    const timer = setInterval(() => { if (!child) { clearInterval(timer); resolve(state); } }, 100);
+  });
+  publish({ status: 'stopping', detail: 'Finalizando as figurinhas da fila…', qr: null });
+  await new Promise(resolve => { stopping = resolve; child.postMessage({ type: 'stop' }); });
+  return state;
+}
+function createWindow() {
+  win = new BrowserWindow({ width: 340, height: 440, resizable: false, maximizable: false, fullscreenable: false,
+    title: 'FigurinhaZap', titleBarStyle: 'default', backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.on('close', event => {
+    if (child) {
+      event.preventDefault();
+      void stop().then(() => { win.destroy(); app.quit(); });
+    }
+  });
+}
+if (single) {
+  app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+  app.whenReady().then(() => {
+    mkdirSync(userDir(), { recursive: true, mode: 0o700 });
+    try { state.settings = validateSettings(JSON.parse(readFileSync(settingsFile(), 'utf8'))); } catch {}
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: 'FigurinhaZap', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Abrir registros no Terminal', click: () => openLogs() }, { type: 'separator' }, { role: 'quit', label: 'Sair do FigurinhaZap' }] },
+      { label: 'Opções', submenu: [
+        { label: 'Áudio', submenu: ['native', 'separate', 'off'].map((mode, index) => ({
+          label: ['Na figurinha (experimental)', 'Enviar separado', 'Sem áudio'][index],
+          type: 'radio', checked: state.settings.audioMode === mode,
+          click: () => updateSetting({ audioMode: mode }),
+        })) },
+        { label: 'Responder em grupos', type: 'checkbox', checked: state.settings.allowGroups,
+          click: item => updateSetting({ allowGroups: item.checked }) },
+      ] },
+      { role: 'windowMenu' },
+    ]));
+    ipcMain.handle('bot:state', () => state);
+    ipcMain.handle('bot:start', (_, value) => start(value));
+    ipcMain.handle('bot:stop', () => stop());
+    ipcMain.handle('bot:logs', () => openLogs());
+    createWindow();
+    if (process.env.FIGURINHA_AUTO_START === '1' || process.argv.includes('--start-bot')) void start();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', event => {
+    if (child) { event.preventDefault(); void stop().then(() => app.quit()); }
+  });
+}
+function openLogs() {
+  if (process.platform !== 'darwin') return shell.openPath(logFile());
+  appendFileSync(logFile(), '', { mode: 0o600 });
+  const quoted = `'${logFile().replaceAll("'", "'\\''")}'`;
+  const command = `tail -n 80 -F ${quoted}`;
+  return new Promise(resolve => execFile('/usr/bin/osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(command)}`, '-e', 'tell application "Terminal" to activate'], error => resolve({ error: error?.message || null })));
+}
+
+function updateSetting(patch) {
+  state.settings = validateSettings({ ...state.settings, ...patch });
+  writeFileSync(settingsFile(), JSON.stringify(state.settings, null, 2), { mode: 0o600 });
+  publish();
+  if (child) log('Configuração salva. Desconecte e conecte para aplicar.');
+}
