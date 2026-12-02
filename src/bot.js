@@ -2,7 +2,7 @@ import { downloadContentFromMessage, normalizeMessageContent, prepareWAMessageMe
 import { collectMedia, convertMedia, VideoTooLongError } from './media.js';
 import { attachSound } from './sound-sticker.js';
 
-export const HELP = 'Envie uma foto para criar uma figurinha ou um vídeo para criar uma figurinha animada de até 7 segundos. Vídeos maiores são recusados com um aviso; corte antes de enviar. Fotos preenchem o quadrado sem bordas, com recorte central. O som nativo é experimental e depende do WhatsApp de quem recebe. Legenda !sem-audio: sem som. Legenda !audio-separado: figurinha e áudio separados. Não envio mídia de visualização única. Digite !ajuda para ver esta mensagem.';
+export const HELP = 'Envie uma imagem ou um vídeo de até 7 segundos para criar uma figurinha.';
 
 export function extractMedia(message) {
   // Não contornar visualização única, inclusive dentro de mensagens temporárias.

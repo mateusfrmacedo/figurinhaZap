@@ -4,6 +4,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const readline = require('node:readline');
 app.setName('FigurinhaZap');
+if (process.env.FIGURINHA_DATA_DIR) app.setPath('userData', process.env.FIGURINHA_DATA_DIR);
 const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
 let win, child, stopping;

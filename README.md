@@ -4,11 +4,17 @@ Um bot de WhatsApp que transforma fotos e vídeos em figurinhas automaticamente.
 
 [**Baixar instalador para Mac · Apple Silicon**](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest) · [Código-fonte](https://github.com/mateusfrmacedo/figurinhaZap) · [Downloads e versões](https://github.com/mateusfrmacedo/figurinhaZap/releases)
 
-![Janela do FigurinhaZap](assets/screenshot.png)
+## Ícone e aplicativo
+
+<img src="assets/icon.png" alt="Ícone do FigurinhaZap, sem margem branca externa" width="128" height="128">
+
+Print real do aplicativo aberto:
+
+<img src="assets/screenshot.png" alt="FigurinhaZap aberto, em janela pequena e fixa" width="340">
 
 ## Instalação no Mac
 
-1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.0-macOS-arm64.dmg`.
+1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.1-macOS-arm64.dmg`.
 2. Abra o DMG e arraste **FigurinhaZap** para **Aplicativos**.
 3. Abra o aplicativo e clique em **Conectar**.
 4. No celular, vá a **WhatsApp → Configurações → Aparelhos conectados → Conectar aparelho** e escaneie o QR da janela.
@@ -32,7 +38,7 @@ Mantenha o aplicativo aberto e o Mac conectado à internet. Fechar a janela ence
 
 Antes da conversão, o bot informa **“Estou criando sua figurinha”**. Fotos preenchem o quadrado com **recorte central**, preservando a proporção e a transparência original de PNG. Isso pode cortar as laterais ou o topo da foto. Vídeos preservam o enquadramento com margens transparentes.
 
-Não precisa digitar comando para converter. As legendas opcionais `!sem-audio` e `!audio-separado` substituem o modo de áudio apenas para aquele envio. `!ajuda` também mostra as instruções.
+Não precisa digitar comando para converter. As legendas opcionais `!sem-audio` e `!audio-separado` substituem o modo de áudio apenas para aquele envio. `!ajuda` também mostra a mensagem: “Envie uma imagem ou um vídeo de até 7 segundos para criar uma figurinha.”
 
 Mensagens próprias, status, transmissões e mídias de visualização única são ignorados. Grupos vêm desativados. O intervalo padrão é de 5 segundos por remetente: novos pedidos durante esse intervalo são ignorados para evitar excesso de respostas.
 
