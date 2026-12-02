@@ -14,7 +14,7 @@ Print real do aplicativo aberto:
 
 ## Instalação no Mac
 
-1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.1-macOS-arm64.dmg`.
+1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.2-macOS-arm64.dmg`.
 2. Abra o DMG e arraste **FigurinhaZap** para **Aplicativos**.
 3. Abra o aplicativo e clique em **Conectar**.
 4. No celular, vá a **WhatsApp → Configurações → Aparelhos conectados → Conectar aparelho** e escaneie o QR da janela.
