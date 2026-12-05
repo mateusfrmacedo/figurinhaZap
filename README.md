@@ -14,7 +14,7 @@ Print real do aplicativo aberto:
 
 ## Instalação no Mac
 
-1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.2-macOS-arm64.dmg`.
+1. Na página de [Releases](https://github.com/mateusfrmacedo/figurinhaZap/releases/latest), baixe `FigurinhaZap-1.1.3-macOS-arm64.dmg`.
 2. Abra o DMG e arraste **FigurinhaZap** para **Aplicativos**.
 3. Abra o aplicativo e clique em **Conectar**.
 4. No celular, vá a **WhatsApp → Configurações → Aparelhos conectados → Conectar aparelho** e escaneie o QR da janela.
@@ -44,7 +44,9 @@ Mensagens próprias, status, transmissões e mídias de visualização única s�
 
 ## Aplicativo simples
 
-A janela tem tamanho fixo de **340 × 440 pixels**. Mostra apenas o QR Code, o botão **Conectar/Desconectar** e o status **Online/Offline**.
+A janela tem tamanho fixo de **340 × 440 pixels**. Mostra o QR Code, o botão **Conectar/Cancelar/Desconectar**, o status **Online/Offline** e a opção **Novo QR Code**. É possível cancelar mesmo durante a inicialização.
+
+**Novo QR Code** encerra a tentativa atual, guarda uma cópia da sessão anterior em `session-backup-*` e inicia um novo pareamento. Não exige apagar arquivos manualmente. Uma sessão encerrada pelo WhatsApp também é arquivada para permitir um novo QR na próxima conexão. Tentativas sem QR nem conexão confirmada são interrompidas após 60 segundos; o cancelamento tem encerramento forçado de segurança após 8 segundos, se necessário.
 
 O menu **Opções** permite escolher o áudio (nativo, separado ou sem áudio) e ativar respostas em grupos. Mudanças são aplicadas ao desconectar e conectar novamente. Os registros ficam no menu **FigurinhaZap → Abrir registros no Terminal**.
 
@@ -127,7 +129,7 @@ npm run test:desktop
 npm run benchmark -- caminho/para/video.mp4
 ```
 
-Os testes do bot cobrem texto, avisos, limites, fila, duplicatas, visualização única, protocolo de áudio e conversão de arquivos reais com FFmpeg. O teste desktop abre a aplicação, gera um QR real em sessão temporária, valida os controles e encerra a conexão sem usar sua conta. Para testar o DMG já compilado:
+Os testes do bot cobrem texto, avisos, limites, fila, duplicatas, visualização única, protocolo de áudio e conversão de arquivos reais com FFmpeg. O teste desktop abre a aplicação, gera um QR real em sessão temporária, valida o cancelamento na inicialização, gera outro QR diferente com backup da sessão e encerra a conexão sem usar sua conta. Para testar o DMG já compilado:
 
 ```sh
 npm run test:desktop -- "dist/mac-arm64/FigurinhaZap.app/Contents/MacOS/FigurinhaZap"
@@ -143,6 +145,7 @@ O instalador fica em `dist/`. Binários são distribuídos em **Releases → Ass
 
 ## Problemas comuns
 
+- **Fica em “Conectando” sem QR:** clique em **Cancelar** ou **Novo QR Code**. O segundo botão inicia outra sessão, preservando a anterior em backup.
 - **QR lido, mas “Não foi possível conectar”:** use o QR mais recente. O bot consulta a versão atual do WhatsApp Web antes de cada conexão. Confira o WhatsApp atualizado e os aparelhos vinculados. QR gerado não significa que o pareamento terminou: aguarde **Online**.
 - **Sessão encerrada pelo WhatsApp:** confira o registro e os aparelhos conectados no celular antes de iniciar novamente.
 - **Lock antigo após queda forçada:** confirme que não existe outra instância ativa antes de remover apenas `bot.lock` da pasta da sessão. Não apague suas credenciais sem necessidade.

@@ -3,11 +3,22 @@ const { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, stat
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const readline = require('node:readline');
+const { archiveSession } = require('./session.cjs');
 app.setName('FigurinhaZap');
 if (process.env.FIGURINHA_DATA_DIR) app.setPath('userData', process.env.FIGURINHA_DATA_DIR);
 const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
-let win, child, stopping;
+let win, child, stopping, connectionTimer, forceStopTimer, stopPromise;
+let resetting = false, stopError = null;
+const authDir = () => process.env.FIGURINHA_AUTH_DIR || path.join(userDir(), 'session');
+function clearConnectionTimer() { clearTimeout(connectionTimer); connectionTimer = null; }
+function watchConnection(active) {
+  if (connectionTimer) return;
+  connectionTimer = setTimeout(() => {
+    connectionTimer = null;
+    if (child === active) void stop('A conexão demorou demais. Tente novamente ou clique em Novo QR Code.');
+  }, 60000);
+}
 let state = { status: 'stopped', detail: 'Pronto para começar', qr: null, created: 0, logs: [], settings: { audioMode: 'native', allowGroups: false } };
 const userDir = () => process.env.FIGURINHA_DATA_DIR || app.getPath('userData');
 const settingsFile = () => path.join(userDir(), 'settings.json');
@@ -26,16 +37,15 @@ function validateSettings(value) {
   if (!value || !['native', 'separate', 'off'].includes(value.audioMode) || typeof value.allowGroups !== 'boolean') throw new Error('Configuração inválida');
   return { audioMode: value.audioMode, allowGroups: value.allowGroups };
 }
-async function start(value = state.settings) {
-  if (child) return state;
+async function start(value = state.settings, fromReset = false) {
+  if (child || stopping || (resetting && !fromReset)) return state;
   const settings = validateSettings(value);
   writeFileSync(settingsFile(), JSON.stringify(settings, null, 2), { mode: 0o600 });
   publish({ settings, status: 'starting', detail: 'Iniciando o bot…', qr: null });
   const appPath = app.getAppPath();
   const binaries = app.isPackaged ? path.join(process.resourcesPath, 'bin') : null;
-  const authDir = process.env.FIGURINHA_AUTH_DIR || path.join(userDir(), 'session');
   const env = {
-    ...process.env, BOT_DESKTOP: '1', AUTH_DIR: authDir, AUDIO_MODE: settings.audioMode,
+    ...process.env, BOT_DESKTOP: '1', AUTH_DIR: authDir(), AUDIO_MODE: settings.audioMode,
     ALLOW_GROUPS: String(settings.allowGroups), LOG_LEVEL: 'warn',
     ...(binaries ? { FFMPEG_PATH: path.join(binaries, 'ffmpeg'), FFPROBE_PATH: path.join(binaries, 'ffprobe') } : {}),
   };
@@ -44,13 +54,18 @@ async function start(value = state.settings) {
       cwd: userDir(), env, stdio: 'pipe', serviceName: 'FigurinhaZap Bot',
     });
     const active = child;
+    let invalidSession = false;
+    watchConnection(active);
     active.on('message', event => {
       if (active !== child) return;
-      if (event.type === 'status') {
+      if (event.type === 'session-invalid') invalidSession = true;
+      if (event.type === 'status' && !stopping) {
+        if (event.status === 'connected') clearConnectionTimer();
+        else if (['starting', 'connecting'].includes(event.status) && !stopping) watchConnection(active);
         publish({ status: event.status, detail: event.detail, qr: event.status === 'qr' ? state.qr : null });
         log(event.detail, event.status === 'error' ? 'error' : 'info');
       }
-      if (event.type === 'qr') publish({ qr: event.image, status: 'qr', detail: 'Escaneie para conectar seu WhatsApp' });
+      if (event.type === 'qr' && !stopping) { clearConnectionTimer(); publish({ qr: event.image, status: 'qr', detail: 'Escaneie para conectar seu WhatsApp' }); }
       if (event.type === 'created') { publish({ created: state.created + 1 }); log(`Figurinha criada em ${(event.milliseconds / 1000).toFixed(1)}s`); }
     });
     for (const stream of [active.stdout, active.stderr]) {
@@ -65,23 +80,59 @@ async function start(value = state.settings) {
     }
     active.on('exit', code => {
       if (active !== child) return;
+      clearConnectionTimer(); clearTimeout(forceStopTimer);
       child = null;
-      publish({ status: stopping ? 'stopped' : 'error', qr: null, detail: stopping ? 'Bot parado' : `O bot foi encerrado (código ${code}). Confira o registro e tente iniciar novamente.` });
-      if (stopping) { const resolve = stopping; stopping = null; resolve(); }
+      let detail = stopError || (stopping ? 'Bot parado' : `O bot foi encerrado (código ${code}). Tente novamente ou gere um novo QR Code.`);
+      if (invalidSession) {
+        try {
+          archiveSession(authDir());
+          detail = 'A sessão expirou. Clique em Conectar para gerar um novo QR Code.';
+        } catch (error) { detail = `Não foi possível guardar a sessão anterior: ${error.message}`; }
+      }
+      publish({ status: stopping && !stopError ? 'stopped' : 'error', qr: null, detail });
+      const resolve = stopping;
+      stopping = null; stopPromise = null; stopError = null;
+      resolve?.();
     });
     log('Bot iniciado');
   } catch (error) {
-    child = null; publish({ status: 'error', detail: error.message, qr: null }); log(error.message, 'error');
+    clearConnectionTimer(); child = null; publish({ status: 'error', detail: error.message, qr: null }); log(error.message, 'error');
   }
   publish(); return state;
 }
-async function stop() {
+async function stop(errorDetail = null) {
   if (!child) return state;
-  if (stopping) return new Promise(resolve => {
-    const timer = setInterval(() => { if (!child) { clearInterval(timer); resolve(state); } }, 100);
-  });
-  publish({ status: 'stopping', detail: 'Finalizando as figurinhas da fila…', qr: null });
-  await new Promise(resolve => { stopping = resolve; child.postMessage({ type: 'stop' }); });
+  if (stopPromise) { await stopPromise; return state; }
+  clearConnectionTimer();
+  stopError = errorDetail;
+  const active = child;
+  stopPromise = new Promise(resolve => { stopping = resolve; });
+  publish({ status: 'stopping', detail: 'Encerrando a conexão…', qr: null });
+  forceStopTimer = setTimeout(() => {
+    if (child !== active) return;
+    log('A conexão não respondeu ao cancelamento; encerrando o processo do bot.', 'error');
+    try { if (active.pid) process.kill(active.pid, 'SIGKILL'); else active.kill(); }
+    catch (error) { log(error.message, 'error'); }
+  }, 8000);
+  try { active.postMessage({ type: 'stop' }); }
+  catch { active.kill(); }
+  await stopPromise;
+  return state;
+}
+async function newQR() {
+  if (resetting) return state;
+  resetting = true;
+  publish({ resetting: true });
+  try {
+    await stop();
+    archiveSession(authDir());
+    await start(state.settings, true);
+  } catch (error) {
+    publish({ status: 'error', detail: error.message, qr: null });
+  } finally {
+    resetting = false;
+    publish({ resetting: false });
+  }
   return state;
 }
 function createWindow() {
@@ -107,6 +158,8 @@ if (single) {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'FigurinhaZap', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Abrir registros no Terminal', click: () => openLogs() }, { type: 'separator' }, { role: 'quit', label: 'Sair do FigurinhaZap' }] },
       { label: 'Opções', submenu: [
+        { label: 'Novo QR Code', click: () => void newQR() },
+        { type: 'separator' },
         { label: 'Áudio', submenu: ['native', 'separate', 'off'].map((mode, index) => ({
           label: ['Na figurinha (experimental)', 'Enviar separado', 'Sem áudio'][index],
           type: 'radio', checked: state.settings.audioMode === mode,
@@ -120,6 +173,7 @@ if (single) {
     ipcMain.handle('bot:state', () => state);
     ipcMain.handle('bot:start', (_, value) => start(value));
     ipcMain.handle('bot:stop', () => stop());
+    ipcMain.handle('bot:new-qr', () => newQR());
     ipcMain.handle('bot:logs', () => openLogs());
     createWindow();
     if (process.env.FIGURINHA_AUTO_START === '1' || process.argv.includes('--start-bot')) void start();

@@ -13,8 +13,20 @@ function report(event) { process.parentPort?.postMessage(event); }
 const desktop = process.env.BOT_DESKTOP === '1';
 const config = { ...loadConfig(), report };
 const logger = pino({ level: config.logLevel });
+const connectionAbort = new AbortController();
+let cancellationRequested = false, shutdownHandler;
+function requestStop() {
+  cancellationRequested = true;
+  connectionAbort.abort();
+  if (shutdownHandler) void shutdownHandler();
+}
+// Registrar antes de qualquer I/O: o usuário pode cancelar durante a inicialização.
+process.parentPort?.on('message', ({ data }) => { if (data?.type === 'stop') requestStop(); });
+process.on('SIGINT', requestStop);
+process.on('SIGTERM', requestStop);
 report({ type: 'status', status: 'starting', detail: 'Verificando os componentes…' });
 await checkTools(config);
+if (cancellationRequested) process.exit(0);
 installSoundStickerEncoder();
 await mkdir(config.authDir, { recursive: true, mode: 0o700 });
 await chmod(config.authDir, 0o700);
@@ -47,16 +59,16 @@ async function releaseLock() { await lock.close(); await unlink(lockPath).catch(
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true; bot.stop(); clearTimeout(reconnectTimer);
+  connectionAbort.abort(); connected = false; socket?.end(undefined);
   report({ type: 'status', status: 'stopping', detail: 'Finalizando as figurinhas da fila…' });
   logger.info('Encerrando; aguardando conversões pendentes...');
   await bot.queue.drain(); await saveTail;
-  connected = false; socket?.end(undefined);
   await releaseLock(); process.exit(code);
 }
 async function connect() {
   if (shuttingDown) return;
   report({ type: 'status', status: 'connecting', detail: 'Conectando ao WhatsApp…' });
-  const { version, isLatest, error } = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(15000) });
+  const { version, isLatest, error } = await fetchLatestWaWebVersion({ signal: AbortSignal.any([connectionAbort.signal, AbortSignal.timeout(8000)]) });
   if (!isLatest) logger.warn({ err: error }, 'Não foi possível consultar a versão atual do WhatsApp Web; usando versão incluída');
   logger.info({ version, isLatest }, 'Versão do WhatsApp Web para conexão');
   if (shuttingDown) return;
@@ -96,6 +108,7 @@ async function connect() {
       report({ type: 'status', status: 'connecting', detail: 'Conexão interrompida. Reconectando…' });
       const status = update.lastDisconnect?.error?.output?.statusCode;
       if ([DisconnectReason.loggedOut, DisconnectReason.connectionReplaced, DisconnectReason.badSession, DisconnectReason.forbidden].includes(status)) {
+        if ([DisconnectReason.loggedOut, DisconnectReason.badSession].includes(status)) report({ type: 'session-invalid' });
         report({ type: 'status', status: 'error', detail: 'O WhatsApp encerrou a sessão. Confira os aparelhos conectados no celular e tente novamente.' });
         logger.error({ status }, 'Sessão encerrada. Confira a sessão/conta e reinicie. Para parear novamente, use outra AUTH_DIR.');
         void shutdown(1); return;
@@ -111,9 +124,8 @@ async function connect() {
     for (const message of messages) void bot.handle(message).catch(error => logger.error({ err: error }, 'Falha ao processar mensagem'));
   });
 }
-process.parentPort?.on('message', ({ data }) => { if (data?.type === 'stop') void shutdown(); });
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+shutdownHandler = shutdown;
+if (cancellationRequested) await shutdown();
 process.on('uncaughtException', error => { logger.fatal({ err: error }, 'Erro fatal'); void shutdown(1); });
 process.on('unhandledRejection', error => { logger.fatal({ err: error }, 'Erro não tratado'); void shutdown(1); });
 await connect().catch(async error => { logger.error({ err: error }, 'Não foi possível iniciar'); await shutdown(1); });

@@ -11,8 +11,9 @@ function render(state) {
   if (qrVisible) $('qr').src = state.qr;
   else $('qr').removeAttribute('src');
   $('placeholder').hidden = Boolean(qrVisible);
-  $('connect').textContent = state.running ? 'Desconectar' : 'Conectar';
-  $('connect').disabled = ['starting', 'stopping'].includes(state.status);
+  $('connect').textContent = state.running ? (state.status === 'connected' ? 'Desconectar' : 'Cancelar') : 'Conectar';
+  $('connect').disabled = state.status === 'stopping' || Boolean(state.resetting);
+  $('new-qr').disabled = state.status === 'stopping' || Boolean(state.resetting);
 }
 $('connect').addEventListener('click', async () => {
   $('connect').disabled = true;
@@ -23,6 +24,11 @@ $('connect').addEventListener('click', async () => {
     $('status').title = error.message;
     $('connect').disabled = false;
   }
+});
+$('new-qr').addEventListener('click', async () => {
+  $('new-qr').disabled = true;
+  try { render(await window.figurinha.newQR()); }
+  catch (error) { $('status').textContent = 'Falha ao gerar QR'; $('status').title = error.message; $('new-qr').disabled = false; }
 });
 window.figurinha.onUpdate(render);
 window.figurinha.state().then(render);
